@@ -1,16 +1,37 @@
-from exceptions import PredictionError
-from repositories.predict import PredictRepository
-from schemas.predict import PredictRequest, PredictResponse
+from exceptions import ItemNotFoundError, PredictionError
+from repositories.items import ItemRepository
+from schemas.predict import PredictRequest
 
 
 class PredictService:
-    def __init__(self, repository: PredictRepository | None = None) -> None:
-        self._repository = repository or PredictRepository()
+    def __init__(self, item_repository: ItemRepository | None = None) -> None:
+        self._item_repository = item_repository
 
-    def predict(self, payload: PredictRequest) -> PredictResponse:
+    def has_violation(self, is_verified_seller: bool, images_qty: int) -> bool:
+        if is_verified_seller:
+            return False
+        return images_qty == 0
+
+    def predict(self, payload: PredictRequest) -> bool:
         try:
-            has_violation = self._repository.predict(payload)
+            return self.has_violation(payload.is_verified_seller, payload.images_qty)
         except Exception as exc:
+            if isinstance(exc, (PredictionError, RuntimeError, ItemNotFoundError)):
+                raise
             raise PredictionError(str(exc)) from exc
 
-        return PredictResponse(item_id=payload.item_id, has_violation=has_violation)
+    async def simple_predict(self, item_id: int) -> bool:
+        if self._item_repository is None:
+            raise RuntimeError("Репозиторий объявлений не сконфигурирован")
+
+        try:
+            data = await self._item_repository.get_for_predict(item_id)
+        except Exception as exc:
+            if isinstance(exc, (PredictionError, RuntimeError, ItemNotFoundError)):
+                raise
+            raise PredictionError(str(exc)) from exc
+
+        if data is None:
+            raise ItemNotFoundError(f"Объявление {item_id} не найдено")
+
+        return self.has_violation(data.is_verified_seller, data.images_qty)

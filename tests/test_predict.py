@@ -3,8 +3,9 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import status
 
+from dependencies import get_predict_service
 from exceptions import PredictionError
-from repositories.predict import PredictRepository
+from main import app
 from schemas.predict import PredictRequest
 from services.predict import PredictService
 
@@ -21,62 +22,49 @@ POSITIVE_CASES = [
             "images_qty": 2,
         },
         False,
-        id="clean-verified",
+        id="verified-with-photos",
     ),
     pytest.param(
         {
             "seller_id": 2,
-            "is_verified_seller": False,
+            "is_verified_seller": True,
             "item_id": 102,
+            "name": "Ноутбук",
+            "description": "Рабочий ноутбук без фото",
+            "category": 1,
+            "images_qty": 0,
+        },
+        False,
+        id="verified-without-photos",
+    ),
+    pytest.param(
+        {
+            "seller_id": 3,
+            "is_verified_seller": False,
+            "item_id": 103,
             "name": "Кресло офисное",
-            "description": "Удобное кресло с регулировкой высоты и подлокотниками",
+            "description": "Удобное кресло с регулировкой",
             "category": 2,
             "images_qty": 1,
         },
         False,
-        id="clean-unverified-long-description",
+        id="unverified-with-photos",
     ),
 ]
 
 NEGATIVE_CASES = [
     pytest.param(
         {
-            "seller_id": 3,
-            "is_verified_seller": True,
+            "seller_id": 4,
+            "is_verified_seller": False,
             "item_id": 201,
             "name": "Телефон",
-            "description": "Пишите в telegram для связи",
-            "category": 1,
-            "images_qty": 2,
-        },
-        True,
-        id="forbidden-word",
-    ),
-    pytest.param(
-        {
-            "seller_id": 4,
-            "is_verified_seller": True,
-            "item_id": 202,
-            "name": "Ноутбук",
-            "description": "Рабочий ноутбук в отличном состоянии без царапин",
+            "description": "Смартфон б/у",
             "category": 1,
             "images_qty": 0,
         },
         True,
-        id="no-images",
-    ),
-    pytest.param(
-        {
-            "seller_id": 5,
-            "is_verified_seller": False,
-            "item_id": 203,
-            "name": "Книга",
-            "description": "Коротко",
-            "category": 3,
-            "images_qty": 1,
-        },
-        True,
-        id="unverified-short-description",
+        id="unverified-without-photos",
     ),
 ]
 
@@ -86,16 +74,14 @@ def test_predict_results(client, payload, expected):
     response = client.post("/predict", json=payload)
 
     assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert body["item_id"] == payload["item_id"]
-    assert body["has_violation"] is expected
+    assert response.json() is expected
 
 
 @pytest.mark.parametrize(
     "override, missing_field",
     [
         ({"seller_id": "not-int"}, "seller_id"),
-            ({"is_verified_seller": "not-a-bool"}, "is_verified_seller"),
+        ({"is_verified_seller": "not-a-bool"}, "is_verified_seller"),
         ({"item_id": "abc"}, "item_id"),
         ({"category": "home"}, "category"),
         ({"images_qty": "many"}, "images_qty"),
@@ -137,45 +123,57 @@ def test_predict_missing_required_fields(client, valid_payload, field):
     assert any(err["loc"][-1] == field for err in response.json()["detail"])
 
 
-def test_predict_business_logic_error_returns_500(client, valid_payload, monkeypatch):
-    def failing_predict(_payload):
-        raise PredictionError("сбой бизнес-логики")
-
-    monkeypatch.setattr(
-        "routers.predict._service.predict",
-        failing_predict,
-    )
-
-    response = client.post("/predict", json=valid_payload)
+def test_predict_business_logic_error_returns_500(client, valid_payload):
+    failing_service = MagicMock(spec=PredictService)
+    failing_service.predict.side_effect = PredictionError("сбой бизнес-логики")
+    app.dependency_overrides[get_predict_service] = lambda: failing_service
+    try:
+        response = client.post("/predict", json=valid_payload)
+    finally:
+        app.dependency_overrides.pop(get_predict_service, None)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert "сбой бизнес-логики" in response.json()["detail"]
 
 
-def test_predict_repository_failure_propagates_as_500(client, valid_payload):
-    payload = {**valid_payload, "item_id": PredictRepository.FAILING_ITEM_ID}
-
-    response = client.post("/predict", json=payload)
+def test_predict_runtime_error_returns_500(client, valid_payload):
+    failing_service = MagicMock(spec=PredictService)
+    failing_service.predict.side_effect = RuntimeError("неожиданный сбой")
+    app.dependency_overrides[get_predict_service] = lambda: failing_service
+    try:
+        response = client.post("/predict", json=valid_payload)
+    finally:
+        app.dependency_overrides.pop(get_predict_service, None)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert "недоступна" in response.json()["detail"]
+    assert "неожиданный сбой" in response.json()["detail"]
 
 
-def test_service_wraps_repository_exceptions(predict_service):
-    broken_repo = MagicMock()
-    broken_repo.predict.side_effect = RuntimeError("db down")
-    service = PredictService(repository=broken_repo)
+def test_service_naive_rule(predict_service):
+    assert predict_service.has_violation(True, 0) is False
+    assert predict_service.has_violation(True, 2) is False
+    assert predict_service.has_violation(False, 1) is False
+    assert predict_service.has_violation(False, 0) is True
+
+
+def test_service_wraps_unknown_errors():
+    service = PredictService()
+
+    def boom(*_args, **_kwargs):
+        raise ValueError("unexpected")
+
+    service.has_violation = boom  # type: ignore[method-assign]
     payload = PredictRequest(
         seller_id=1,
         is_verified_seller=True,
         item_id=10,
         name="Тест",
-        description="Нормальное длинное описание без нарушений",
+        description="Нормальное описание",
         category=1,
         images_qty=1,
     )
 
-    with pytest.raises(PredictionError, match="db down"):
+    with pytest.raises(PredictionError, match="unexpected"):
         service.predict(payload)
 
 

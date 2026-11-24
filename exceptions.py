@@ -1,2 +1,6 @@
 class PredictionError(Exception):
-    """Ошибка бизнес-логики при предсказании нарушений."""
+    pass
+
+
+class ItemNotFoundError(Exception):
+    pass
