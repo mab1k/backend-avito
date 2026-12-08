@@ -35,20 +35,27 @@ class ItemRepository:
 
     async def get_for_predict(self, item_id: int) -> ItemForPredict | None:
         async with self._pool.acquire() as connection:
-            row = await connection.fetchrow(
-                """
-                SELECT
-                    i.id AS item_id,
-                    u.id AS seller_id,
-                    u.is_verified AS is_verified_seller,
-                    i.name,
-                    i.description,
-                    i.category,
-                    i.images_qty
-                FROM items AS i
-                JOIN users AS u ON u.id = i.user_id
-                WHERE i.id = $1
-                """,
-                item_id,
-            )
+            return await self.get_for_predict_on_connection(connection, item_id)
+
+    @staticmethod
+    async def get_for_predict_on_connection(
+        connection: asyncpg.Connection,
+        item_id: int,
+    ) -> ItemForPredict | None:
+        row = await connection.fetchrow(
+            """
+            SELECT
+                i.id AS item_id,
+                u.id AS seller_id,
+                u.is_verified AS is_verified_seller,
+                i.name,
+                i.description,
+                i.category,
+                i.images_qty
+            FROM items AS i
+            JOIN users AS u ON u.id = i.user_id
+            WHERE i.id = $1
+            """,
+            item_id,
+        )
         return ItemForPredict.model_validate(dict(row)) if row else None

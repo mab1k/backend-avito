@@ -3,6 +3,7 @@ from fastapi import Depends
 from database import get_pool
 from repositories.items import ItemRepository
 from repositories.users import UserRepository
+from services.moderation import ModerationService
 from services.predict import PredictService
 
 
@@ -22,3 +23,7 @@ def get_simple_predict_service(
     item_repository: ItemRepository = Depends(get_item_repository),
 ) -> PredictService:
     return PredictService(item_repository=item_repository)
+
+
+def get_moderation_service(pool=Depends(get_pool)) -> ModerationService:
+    return ModerationService(pool=pool)

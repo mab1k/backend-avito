@@ -14,6 +14,14 @@ from services.predict import PredictService
 from settings import settings
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "smoke: быстрые проверки критического пути")
+    config.addinivalue_line(
+        "markers",
+        "integration: интеграционные сценарии (БД, outbox, worker, relay)",
+    )
+
+
 @pytest.fixture(scope="session")
 def db_loop() -> Iterator[asyncio.AbstractEventLoop]:
     loop = asyncio.new_event_loop()
@@ -32,16 +40,25 @@ def db_pool(db_loop: asyncio.AbstractEventLoop) -> Iterator[asyncpg.Pool]:
 
 
 @pytest.fixture(autouse=True)
-def clean_tables(
-    db_pool: asyncpg.Pool,
-    db_loop: asyncio.AbstractEventLoop,
-) -> Iterator[None]:
+def clean_tables(request: pytest.FixtureRequest) -> Iterator[None]:
+    if request.node.get_closest_marker("no_db"):
+        yield
+        return
+
+    db_pool: asyncpg.Pool = request.getfixturevalue("db_pool")
+    db_loop: asyncio.AbstractEventLoop = request.getfixturevalue("db_loop")
     db_loop.run_until_complete(
-        db_pool.execute("TRUNCATE TABLE items, users RESTART IDENTITY CASCADE")
+        db_pool.execute(
+            "TRUNCATE TABLE processed_events, outbox, moderation_results, items, users "
+            "RESTART IDENTITY CASCADE"
+        )
     )
     yield
     db_loop.run_until_complete(
-        db_pool.execute("TRUNCATE TABLE items, users RESTART IDENTITY CASCADE")
+        db_pool.execute(
+            "TRUNCATE TABLE processed_events, outbox, moderation_results, items, users "
+            "RESTART IDENTITY CASCADE"
+        )
     )
 
 
