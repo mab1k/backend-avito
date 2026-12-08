@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import random
+import signal
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -184,33 +185,64 @@ async def process_message(
                 logger.exception("Не удалось пометить задачу failed")
 
 
-async def main() -> None:
-    while True:
+def install_signal_handlers(stop: asyncio.Event) -> None:
+    loop = asyncio.get_running_loop()
+
+    def request_stop() -> None:
+        if not stop.is_set():
+            logger.info("Получен сигнал остановки, дообрабатываем текущее сообщение")
+            stop.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
         try:
-            async with (
-                get_pg_connection() as connection,
-                get_kafka_producer() as dlq_producer,
-                get_kafka_consumer(
-                    settings.moderation_requests_topic,
-                    settings.moderation_consumer_group,
-                ) as consumer,
-            ):
-                logger.info(
-                    "Читаем %s в группе %s",
-                    settings.moderation_requests_topic,
-                    settings.moderation_consumer_group,
-                )
-                async for msg in consumer:
-                    await process_message(connection, dlq_producer, msg)
-                    await consumer.commit()
+            loop.add_signal_handler(sig, request_stop)
+        except (NotImplementedError, RuntimeError, AttributeError):
+            try:
+                signal.signal(sig, lambda *_args: request_stop())
+            except (ValueError, OSError):
+                pass
+
+
+async def run_once(stop: asyncio.Event) -> None:
+    async with (
+        get_pg_connection() as connection,
+        get_kafka_producer() as dlq_producer,
+        get_kafka_consumer(
+            settings.moderation_requests_topic,
+            settings.moderation_consumer_group,
+        ) as consumer,
+    ):
+        logger.info(
+            "Читаем %s в группе %s",
+            settings.moderation_requests_topic,
+            settings.moderation_consumer_group,
+        )
+        while not stop.is_set():
+            try:
+                msg = await asyncio.wait_for(consumer.getone(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            await process_message(connection, dlq_producer, msg)
+            await consumer.commit()
+        logger.info("Graceful shutdown: offset закоммичен, consumer/producer закрываются")
+
+
+async def main() -> int:
+    stop = asyncio.Event()
+    install_signal_handlers(stop)
+
+    while not stop.is_set():
+        try:
+            await run_once(stop)
+            return 0
         except KafkaError as error:
+            if stop.is_set():
+                return 0
             logger.warning("Kafka недоступна (%s), повтор через 5 с", error)
             await asyncio.sleep(5)
+    return 0
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    raise SystemExit(asyncio.run(main()))

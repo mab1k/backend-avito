@@ -25,10 +25,21 @@ python -m jobs.moderation_worker
 
 # Мониторинг
 python -m jobs.moderation_monitor
+
+# Чистка outbox
+python -m jobs.outbox_cleanup
 ```
 
 Redpanda Console: http://localhost:8080  
 pgAdmin: http://localhost:5050 (`admin@admin.com` / `admin`)
+
+## Масштабирование воркеров
+
+Три процесса `python -m jobs.moderation_worker` в группе `moderation-worker` делят 3 партиции топика `moderation.requests` по одной на воркер:
+
+![Consumer group moderation-worker](docs/consumer-groups-moderation-worker.png)
+
+Порядок обработки задач одного объявления сохраняется: в outbox ключ сообщения `item_id`, поэтому все события одного item попадают в одну партицию (`hash(key) % 3`). Партицию читает только один consumer в группе, внутри партиции порядок offset'ов сохраняется.
 
 ## Тесты
 

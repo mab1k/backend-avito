@@ -1,1 +1,2 @@
 */5 * * * * cd /mnt/c/backend-avito && /usr/bin/python3 -m jobs.moderation_monitor >> /mnt/c/backend-avito/logs/cron.log 2>&1
+0 3 * * * cd /mnt/c/backend-avito && /usr/bin/python3 -m jobs.outbox_cleanup >> /mnt/c/backend-avito/logs/cron.log 2>&1
