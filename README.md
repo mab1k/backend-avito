@@ -1,6 +1,6 @@
 # backend-avito
 
-Сервис модерации объявлений: синхронный `/predict`, `/simple_predict` и асинхронный сценарий через outbox + Kafka.
+Сервис модерации объявлений: синхронный `/predict`, `/simple_predict`, асинхронный сценарий через outbox + Kafka, кэш результатов в Redis и закрытие объявлений `/close`.
 
 ## Поднять окружение
 
@@ -31,7 +31,8 @@ python -m jobs.outbox_cleanup
 ```
 
 Redpanda Console: http://localhost:8080  
-pgAdmin: http://localhost:5050 (`admin@admin.com` / `admin`)
+pgAdmin: http://localhost:5050 (`admin@admin.com` / `admin`)  
+Redis: `localhost:6379`
 
 ## Масштабирование воркеров
 
@@ -44,8 +45,8 @@ pgAdmin: http://localhost:5050 (`admin@admin.com` / `admin`)
 ## Тесты
 
 ```bash
-# быстрые смоки
-pytest -m smoke
+# юнит-тесты
+pytest -m "not integration"
 
 # интеграционные
 pytest -m integration

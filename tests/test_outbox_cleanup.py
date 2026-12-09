@@ -92,8 +92,6 @@ def test_cleanup_exits_when_lock_busy(db_pool, db_loop, monkeypatch):
     assert db_loop.run_until_complete(hold_lock_and_run()) == 0
 
 
-@pytest.mark.smoke
-@pytest.mark.no_db
 def test_install_signal_handlers_sets_stop():
     import asyncio
 

@@ -21,8 +21,6 @@ from schemas.items import ItemForPredict
 
 
 @pytest.mark.parametrize("attempt", [1, 2, 3, 4, 5])
-@pytest.mark.smoke
-@pytest.mark.no_db
 def test_backoff_delay_grows_and_respects_cap(attempt):
     samples = [backoff_delay(attempt) for _ in range(20)]
     expected_base = min(BACKOFF_BASE_S * (2**attempt), BACKOFF_MAX_S)
@@ -58,8 +56,8 @@ def test_worker_idempotent_same_event_once(db_pool, db_loop, clean_item):
                 "task_id": task.id,
                 "item_id": clean_item.id,
             }
-            first = await handle_event(conn, event)
-            second = await handle_event(conn, event)
+            first = await handle_event(conn, event, repo)
+            second = await handle_event(conn, event, repo)
             row = await conn.fetchrow(
                 "SELECT status FROM moderation_results WHERE id = $1",
                 task.id,
@@ -93,6 +91,7 @@ def test_worker_retries_temporary_then_succeeds(db_pool, db_loop, clean_item, mo
 
     monkeypatch.setattr(ItemRepository, "get_for_predict_on_connection", staticmethod(flaky))
     monkeypatch.setattr("jobs.moderation_worker.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("jobs.moderation_worker.athink_delay", AsyncMock())
 
     async def run() -> str:
         async with db_pool.acquire() as conn:
@@ -102,7 +101,7 @@ def test_worker_retries_temporary_then_succeeds(db_pool, db_loop, clean_item, mo
                 "task_id": task.id,
                 "item_id": clean_item.id,
             }
-            assert await handle_with_retry(conn, event) is True
+            assert await handle_with_retry(conn, event, repo) is True
             row = await conn.fetchrow(
                 "SELECT status FROM moderation_results WHERE id = $1",
                 task.id,
@@ -123,6 +122,7 @@ def test_worker_permanent_error_goes_to_dlq_without_retries(
     repo = ModerationRepository()
     sleep = AsyncMock()
     monkeypatch.setattr("jobs.moderation_worker.asyncio.sleep", sleep)
+    monkeypatch.setattr("jobs.moderation_worker.athink_delay", AsyncMock())
 
     async def run() -> None:
         async with db_pool.acquire() as conn:
@@ -134,7 +134,7 @@ def test_worker_permanent_error_goes_to_dlq_without_retries(
             }
             dlq = MagicMock()
             dlq.send_and_wait = AsyncMock()
-            await process_message(conn, dlq, _make_msg(event))
+            await process_message(conn, dlq, _make_msg(event), repo)
             row = await conn.fetchrow(
                 "SELECT status, error_message FROM moderation_results WHERE id = $1",
                 task.id,
@@ -160,6 +160,7 @@ def test_worker_exhausted_retries_go_to_dlq(db_pool, db_loop, clean_item, monkey
         staticmethod(always_temp),
     )
     monkeypatch.setattr("jobs.moderation_worker.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("jobs.moderation_worker.athink_delay", AsyncMock())
 
     async def run() -> None:
         async with db_pool.acquire() as conn:
@@ -171,7 +172,7 @@ def test_worker_exhausted_retries_go_to_dlq(db_pool, db_loop, clean_item, monkey
             }
             dlq = MagicMock()
             dlq.send_and_wait = AsyncMock()
-            await process_message(conn, dlq, _make_msg(event))
+            await process_message(conn, dlq, _make_msg(event), repo)
             row = await conn.fetchrow(
                 "SELECT status FROM moderation_results WHERE id = $1",
                 task.id,
@@ -184,8 +185,6 @@ def test_worker_exhausted_retries_go_to_dlq(db_pool, db_loop, clean_item, monkey
     db_loop.run_until_complete(run())
 
 
-@pytest.mark.smoke
-@pytest.mark.no_db
 def test_parse_invalid_event_is_permanent():
     with pytest.raises(PermanentModerationError):
         from jobs.moderation_worker import parse_event

@@ -6,6 +6,7 @@ from dependencies import (
     get_simple_predict_service,
 )
 from exceptions import ItemNotFoundError, PredictionError, TaskNotFoundError
+from schemas.items import Item
 from schemas.moderation import (
     AsyncPredictRequest,
     AsyncPredictResponse,
@@ -138,6 +139,34 @@ async def moderation_result(
     try:
         return await service.get_result(task_id)
     except TaskNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except (PredictionError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/close",
+    response_model=Item,
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"description": "Некорректные входные данные"},
+        status.HTTP_404_NOT_FOUND: {"description": "Объявление не найдено"},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"description": "Ошибка бизнес-логики"},
+    },
+)
+async def close_item(
+    item_id: int = Query(..., gt=0),
+    service: ModerationService = Depends(get_moderation_service),
+) -> Item:
+    try:
+        return await service.close_item(item_id)
+    except ItemNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),

@@ -4,7 +4,7 @@ import pytest
 from fastapi import status
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_async_predict_creates_task_and_outbox(client, clean_item, db_pool, db_loop):
     response = client.post("/async_predict", json={"item_id": clean_item.id})
 
@@ -43,13 +43,13 @@ def test_async_predict_creates_task_and_outbox(client, clean_item, db_pool, db_l
     assert "created_at" in payload
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_async_predict_item_not_found(client):
     response = client.post("/async_predict", json={"item_id": 999_999})
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_async_predict_validation(client):
     assert client.post("/async_predict", json={"item_id": 0}).status_code == status.HTTP_400_BAD_REQUEST
     assert client.post("/async_predict", json={"item_id": "abc"}).status_code == status.HTTP_400_BAD_REQUEST

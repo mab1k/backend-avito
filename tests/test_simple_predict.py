@@ -9,7 +9,7 @@ from main import app
 from services.predict import PredictService
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_simple_predict_positive(client, clean_item):
     response = client.get("/simple_predict", params={"item_id": clean_item.id})
 
@@ -17,7 +17,7 @@ def test_simple_predict_positive(client, clean_item):
     assert response.json() is False
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_simple_predict_negative(client, violation_item):
     response = client.get("/simple_predict", params={"item_id": violation_item.id})
 
@@ -29,21 +29,21 @@ def test_simple_predict_negative(client, violation_item):
     "item_id",
     [0, -1, "abc"],
 )
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_simple_predict_invalid_item_id(client, item_id):
     response = client.get("/simple_predict", params={"item_id": item_id})
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_simple_predict_missing_item_id(client):
     response = client.get("/simple_predict")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_simple_predict_item_not_found(client):
     response = client.get("/simple_predict", params={"item_id": 999_999})
 

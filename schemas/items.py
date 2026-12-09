@@ -16,6 +16,7 @@ class Item(BaseModel):
     description: str
     category: int
     images_qty: int
+    is_closed: bool = False
 
 
 class ItemForPredict(BaseModel):

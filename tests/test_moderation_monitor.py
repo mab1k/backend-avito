@@ -35,8 +35,6 @@ def test_monitor_metrics_ok(db_pool, db_loop, clean_item, tmp_path, monkeypatch)
     assert log_path.exists()
 
 
-@pytest.mark.smoke
-@pytest.mark.no_db
 def test_monitor_db_error_returns_ok_false(monkeypatch, db_loop):
     class Boom:
         async def __aenter__(self):

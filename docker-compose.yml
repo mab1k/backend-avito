@@ -71,7 +71,24 @@ services:
     ports:
       - "8080:8080"
 
+  redis:
+    image: redis:latest
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    environment:
+      - REDIS_PORT=6379
+      - REDIS_DATABASES=1
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
 volumes:
   pg_data:
   pgadmin_data:
   redpanda_data:
+  redis_data:

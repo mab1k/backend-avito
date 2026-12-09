@@ -1,6 +1,21 @@
+import asyncio
+import random
+import time
+
 from exceptions import ItemNotFoundError, PredictionError
 from repositories.items import ItemRepository
 from schemas.predict import PredictRequest
+
+# Имитация модели: наглядная разница hit/miss кэша.
+THINK_DELAY_RANGE_S = (0.1, 6.0)
+
+
+def think_delay() -> None:
+    time.sleep(random.uniform(*THINK_DELAY_RANGE_S))
+
+
+async def athink_delay() -> None:
+    await asyncio.sleep(random.uniform(*THINK_DELAY_RANGE_S))
 
 
 class PredictService:
@@ -14,6 +29,7 @@ class PredictService:
 
     def predict(self, payload: PredictRequest) -> bool:
         try:
+            think_delay()
             return self.has_violation(payload.is_verified_seller, payload.images_qty)
         except Exception as exc:
             if isinstance(exc, (PredictionError, RuntimeError, ItemNotFoundError)):
@@ -34,4 +50,5 @@ class PredictService:
         if data is None:
             raise ItemNotFoundError(f"Объявление {item_id} не найдено")
 
+        await athink_delay()
         return self.has_violation(data.is_verified_seller, data.images_qty)

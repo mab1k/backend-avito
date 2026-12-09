@@ -70,7 +70,7 @@ NEGATIVE_CASES = [
 
 
 @pytest.mark.parametrize("payload, expected", POSITIVE_CASES + NEGATIVE_CASES)
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_predict_results(client, payload, expected):
     response = client.post("/predict", json=payload)
 
@@ -140,7 +140,7 @@ def test_predict_business_logic_error_returns_500(client, valid_payload):
     assert "сбой бизнес-логики" in response.json()["detail"]
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_predict_runtime_error_returns_500(client, valid_payload):
     failing_service = MagicMock(spec=PredictService)
     failing_service.predict.side_effect = RuntimeError("неожиданный сбой")
@@ -154,8 +154,6 @@ def test_predict_runtime_error_returns_500(client, valid_payload):
     assert "неожиданный сбой" in response.json()["detail"]
 
 
-@pytest.mark.smoke
-@pytest.mark.no_db
 def test_service_naive_rule(predict_service):
     assert predict_service.has_violation(True, 0) is False
     assert predict_service.has_violation(True, 2) is False
@@ -163,8 +161,6 @@ def test_service_naive_rule(predict_service):
     assert predict_service.has_violation(False, 0) is True
 
 
-@pytest.mark.smoke
-@pytest.mark.no_db
 def test_service_wraps_unknown_errors():
     service = PredictService()
 
@@ -186,7 +182,7 @@ def test_service_wraps_unknown_errors():
         service.predict(payload)
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_root(client):
     response = client.get("/")
 
@@ -194,7 +190,7 @@ def test_root(client):
     assert response.json() == {"message": "Hello World"}
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_predict_writes_audit_log(client, valid_payload, tmp_path, monkeypatch):
     audit_path = tmp_path / "predictions.jsonl"
     monkeypatch.setattr("services.audit.LOG_PATH", audit_path)

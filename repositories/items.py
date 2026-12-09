@@ -12,7 +12,7 @@ class ItemRepository:
             """
             INSERT INTO items (user_id, name, description, category, images_qty)
             VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, user_id, name, description, category, images_qty
+            RETURNING id, user_id, name, description, category, images_qty, is_closed
             """,
             payload.user_id,
             payload.name,
@@ -25,9 +25,21 @@ class ItemRepository:
     async def get_by_id(self, item_id: int) -> Item | None:
         row = await self._pool.fetchrow(
             """
-            SELECT id, user_id, name, description, category, images_qty
+            SELECT id, user_id, name, description, category, images_qty, is_closed
             FROM items
             WHERE id = $1
+            """,
+            item_id,
+        )
+        return Item.model_validate(dict(row)) if row else None
+
+    async def close(self, item_id: int) -> Item | None:
+        row = await self._pool.fetchrow(
+            """
+            UPDATE items
+            SET is_closed = TRUE
+            WHERE id = $1
+            RETURNING id, user_id, name, description, category, images_qty, is_closed
             """,
             item_id,
         )
@@ -55,6 +67,7 @@ class ItemRepository:
             FROM items AS i
             JOIN users AS u ON u.id = i.user_id
             WHERE i.id = $1
+              AND i.is_closed = FALSE
             """,
             item_id,
         )

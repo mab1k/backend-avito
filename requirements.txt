@@ -6,3 +6,4 @@ asyncpg>=0.29.0
 psycopg2-binary>=2.9.0
 yandex-pgmigrate>=1.0.0
 aiokafka>=0.11.0
+redis>=5.0.0

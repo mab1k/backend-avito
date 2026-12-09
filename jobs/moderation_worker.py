@@ -13,11 +13,13 @@ from aiokafka.errors import KafkaError
 
 from clients.kafka import get_kafka_consumer, get_kafka_producer
 from clients.postgres import get_pg_connection
+from clients.redis import get_redis_connection
 from exceptions import PermanentModerationError, TemporaryModerationError
 from repositories.items import ItemRepository
 from repositories.moderation import ModerationRepository
-from services.predict import PredictService
+from services.predict import PredictService, athink_delay
 from settings import settings
+from storages.prediction_cache import PredictionCacheStorage
 
 MAX_ATTEMPTS = 3
 BACKOFF_BASE_S = 0.5
@@ -25,7 +27,6 @@ BACKOFF_MAX_S = 10.0
 BACKOFF_JITTER_S = 0.5
 
 logger = logging.getLogger("moderation_worker")
-moderation_repo = ModerationRepository()
 predict_service = PredictService()
 
 
@@ -45,7 +46,11 @@ def backoff_delay(attempt: int) -> float:
     )
 
 
-async def handle_event(connection: asyncpg.Connection, event: dict[str, Any]) -> bool:
+async def handle_event(
+    connection: asyncpg.Connection,
+    event: dict[str, Any],
+    moderation_repo: ModerationRepository,
+) -> bool:
     try:
         event_id = str(event["event_id"])
         task_id = int(event["task_id"])
@@ -68,6 +73,7 @@ async def handle_event(connection: asyncpg.Connection, event: dict[str, Any]) ->
             if data is None:
                 raise PermanentModerationError(f"Объявление {item_id} не найдено")
 
+            await athink_delay()
             is_violation = predict_service.has_violation(
                 data.is_verified_seller,
                 data.images_qty,
@@ -83,11 +89,12 @@ async def handle_event(connection: asyncpg.Connection, event: dict[str, Any]) ->
 async def handle_with_retry(
     connection: asyncpg.Connection,
     event: dict[str, Any],
+    moderation_repo: ModerationRepository,
 ) -> bool:
     last_error: TemporaryModerationError | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            return await handle_event(connection, event)
+            return await handle_event(connection, event, moderation_repo)
         except TemporaryModerationError as exc:
             last_error = exc
             if attempt >= MAX_ATTEMPTS:
@@ -141,6 +148,7 @@ async def process_message(
     connection: asyncpg.Connection,
     dlq_producer: AIOKafkaProducer,
     msg: ConsumerRecord,
+    moderation_repo: ModerationRepository,
 ) -> None:
     key = msg.key.decode("utf-8") if msg.key else None
     logger.info(
@@ -155,7 +163,7 @@ async def process_message(
     try:
         event = parse_event(msg.value)
         attempts = MAX_ATTEMPTS
-        processed = await handle_with_retry(connection, event)
+        processed = await handle_with_retry(connection, event, moderation_repo)
         if processed:
             logger.info("Обработано: event_id=%s task_id=%s", event.get("event_id"), event.get("task_id"))
         else:
@@ -206,12 +214,14 @@ def install_signal_handlers(stop: asyncio.Event) -> None:
 async def run_once(stop: asyncio.Event) -> None:
     async with (
         get_pg_connection() as connection,
+        get_redis_connection() as redis,
         get_kafka_producer() as dlq_producer,
         get_kafka_consumer(
             settings.moderation_requests_topic,
             settings.moderation_consumer_group,
         ) as consumer,
     ):
+        moderation_repo = ModerationRepository(cache=PredictionCacheStorage(redis))
         logger.info(
             "Читаем %s в группе %s",
             settings.moderation_requests_topic,
@@ -222,7 +232,7 @@ async def run_once(stop: asyncio.Event) -> None:
                 msg = await asyncio.wait_for(consumer.getone(), timeout=1.0)
             except asyncio.TimeoutError:
                 continue
-            await process_message(connection, dlq_producer, msg)
+            await process_message(connection, dlq_producer, msg, moderation_repo)
             await consumer.commit()
         logger.info("Graceful shutdown: offset закоммичен, consumer/producer закрываются")
 

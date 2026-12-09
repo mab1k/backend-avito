@@ -3,6 +3,8 @@ from datetime import datetime
 import asyncpg
 from pydantic import BaseModel
 
+from storages.prediction_cache import PredictionCacheStorage
+
 
 class ModerationResult(BaseModel):
     id: int
@@ -15,6 +17,9 @@ class ModerationResult(BaseModel):
 
 
 class ModerationRepository:
+    def __init__(self, cache: PredictionCacheStorage | None = None) -> None:
+        self._cache = cache
+
     async def create_pending(
         self,
         connection: asyncpg.Connection,
@@ -28,13 +33,21 @@ class ModerationRepository:
             """,
             item_id,
         )
-        return ModerationResult.model_validate(dict(row))
+        result = ModerationResult.model_validate(dict(row))
+        if self._cache is not None:
+            await self._cache.set(result.id, result.model_dump(mode="json"))
+        return result
 
     async def get_by_id(
         self,
         connection: asyncpg.Connection,
         task_id: int,
     ) -> ModerationResult | None:
+        if self._cache is not None:
+            cached = await self._cache.get(task_id)
+            if cached is not None:
+                return ModerationResult.model_validate(cached)
+
         row = await connection.fetchrow(
             """
             SELECT id, item_id, status, is_violation, error_message, created_at, processed_at
@@ -43,7 +56,13 @@ class ModerationRepository:
             """,
             task_id,
         )
-        return ModerationResult.model_validate(dict(row)) if row else None
+        if row is None:
+            return None
+
+        result = ModerationResult.model_validate(dict(row))
+        if self._cache is not None:
+            await self._cache.set(result.id, result.model_dump(mode="json"))
+        return result
 
     async def mark_completed(
         self,
@@ -63,6 +82,8 @@ class ModerationRepository:
             task_id,
             is_violation,
         )
+        if self._cache is not None:
+            await self._cache.delete(task_id)
 
     async def mark_failed(
         self,
@@ -81,6 +102,42 @@ class ModerationRepository:
             task_id,
             error_message,
         )
+        if self._cache is not None:
+            await self._cache.delete(task_id)
+
+    async def list_ids_by_item(
+        self,
+        connection: asyncpg.Connection,
+        item_id: int,
+    ) -> list[int]:
+        rows = await connection.fetch(
+            """
+            SELECT id
+            FROM moderation_results
+            WHERE item_id = $1
+            """,
+            item_id,
+        )
+        return [int(row["id"]) for row in rows]
+
+    async def delete_by_item(
+        self,
+        connection: asyncpg.Connection,
+        item_id: int,
+    ) -> list[int]:
+        task_ids = await self.list_ids_by_item(connection, item_id)
+        await connection.execute(
+            """
+            DELETE FROM moderation_results
+            WHERE item_id = $1
+            """,
+            item_id,
+        )
+        return task_ids
+
+    async def invalidate_cached_results(self, task_ids: list[int]) -> None:
+        if self._cache is not None and task_ids:
+            await self._cache.delete_many(task_ids)
 
     async def try_mark_event_processed(
         self,

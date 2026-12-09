@@ -4,7 +4,7 @@ import pytest
 from fastapi import status
 
 
-@pytest.mark.smoke
+@pytest.mark.integration
 def test_simple_predict_writes_audit_log(client, clean_item, tmp_path, monkeypatch):
     audit_path = tmp_path / "predictions.jsonl"
     monkeypatch.setattr("services.audit.LOG_PATH", audit_path)
